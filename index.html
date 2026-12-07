@@ -1,0 +1,426 @@
+<!DOCTYPE html>
+<html lang="zh‑CN">
+<head>
+<meta charset="utf‑8"/>
+<meta name="viewport" content="width=device‑width, initial‑scale=1"/>
+<title>我的植物养护本</title>
+<link rel="manifest" href="data:application/json;base64,eyJuYW1lIjoi5oiR55qE6IqC54mp5Y+r6LWE5Li7Iiwic2hvcnRfbmFtZSI6IuW8oOeUqOeUqOWcsOWbvSIsInN0YXJ0X3VybCI6Ii8iLCJkaXNwbGF5Ijoic3RhbmRhbG9uZSIsImJhY2tncm91bmRfY29sb3IiOiIjZmZmIiwidGhlbWVfY29sb3IiOiIjMjU2M2FiIn0=">
+<style>
+*{box-sizing:border-box;margin:0;padding:0;font-family:system‑ui,‑apple‑system,BlinkMacSystemFont,Segoe UI,Roboto}
+body{background:#f7f8fa;color:#222;padding:12px;max‑width:960px;margin:0 auto}
+header{margin‑bottom:16px;display:flex;justify‑content:space‑between;align‑items:center}
+.tabbar{display:flex;gap:6px;margin‑bottom:14px;flex‑wrap:wrap}
+.tabbar button{border:none;background:#e2e8f0;padding:8px 12px;border‑radius:8px;cursor:pointer;font‑size:14px}
+.tabbar button.active{background:#2563ab;color:#fff}
+.card{background:#fff;padding:14px;border‑radius:10px;margin‑bottom:12px;border:1px solid #e5e7eb}
+.flexrow{display:flex;gap:8px;flex‑wrap:wrap;align‑items:center}
+input,textarea,select{width:100%;padding:9px 10px;border:1px solid #cbd5e1;border‑radius:6px;font‑size:14px;margin:6px 0}
+button.btn{background:#2563ab;color:white;border:none;padding:9px 14px;border‑radius:7px;cursor:pointer;font‑size:14px}
+button.btn‑danger{background:#dc2626}
+button.btn‑ghost{background:transparent;color:#2563ab;border:1px solid #2563ab}
+small{color:#666;font‑size:12px}
+.hidden{display:none!important}
+.log‑item{border‑left:3px solid #2563ab;padding‑left:10px;margin:8px 0}
+.imgthumb{max‑width:120px;border‑radius:6px;margin:4px}
+pre{background:#f1f5f9;padding:8px;border‑radius:6px;overflow‑x:auto;font‑size:12px}
+</style>
+</head>
+<body>
+<header>
+<h1>🌱植物养护本</h1>
+<div id="userArea"></div>
+</header>
+
+<div id="authView" class="card">
+<h3>登录 / 注册</h3>
+<input id="authEmail" placeholder="邮箱" type="email"/>
+<input id="authPwd" placeholder="密码" type="password"/>
+<div class="flexrow">
+<button class="btn" onclick="doSignIn()">登录</button>
+<button class="btn btn‑ghost" onclick="doSignUp()">注册账号</button>
+</div>
+<small>注册后多设备同步，图片保存在云端 PlantImages 存储桶</small>
+</div>
+
+<div id="mainView" class="hidden">
+<div class="tabbar">
+<button data‑view="today" class="active">📅今日</button>
+<button data‑view="schedule">🗓日程</button>
+<button data‑view="plants">🌿植物档案</button>
+<button data‑view="manual">📖手册&备份</button>
+</div>
+
+<div id="v‑today" class="view">
+<div class="card">
+<h3>今日全部植物列表</h3>
+<div id="todayList"></div>
+</div>
+</div>
+
+<div id="v‑schedule" class="view hidden">
+<div class="card">
+<h3>待办计划</h3>
+<div id="todoList"></div>
+</div>
+</div>
+
+<div id="v‑plants" class="view hidden">
+<div class="card">
+<div class="flexrow">
+<h3>植物大类与品种</h3>
+<button class="btn" onclick="openCatModal()">新增大类</button>
+</div>
+<div id="catList"></div>
+</div>
+</div>
+
+<div id="v‑manual" class="view hidden">
+<div class="card">
+<h3>导出 / 导入备份</h3>
+<div class="flexrow">
+<button class="btn" onclick="exportJson()">导出JSON</button>
+<button class="btn btn‑ghost" onclick="document.getElementById('importFile').click()">导入备份</button>
+<input type="file" id="importFile" accept=".json" class="hidden" onchange="importJson(this.files[0])"/>
+</div>
+<pre id="manualNote">
+⚠️重要说明
+1.图片上传到 Supabase PlantImages 存储桶；我看不到你的云端图片，需要判断请把照片发到对话。
+2.每周访问一次项目防止Supabase免费版休眠冻结。
+3.定期导出JSON本地双重备份。
+</pre>
+</div>
+</div>
+</div>
+
+<!-- Modal弹窗 -->
+<div id="modalWrap" style="position:fixed;inset:0;background:rgba(0,0,0,0.4);display:none;align‑items:center;justify‑content:center;padding:10px">
+<div class="card" style="width:100%;max‑width:520px;max‑height:90vh;overflow‑y:auto">
+<div id="modalBody"></div>
+<div class="flexrow" style="margin‑top:10px">
+<button class="btn btn‑ghost" onclick="closeModal()">关闭</button>
+</div>
+</div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+// ==========环境配置（Vercel使用环境变量，本地可写死调试）
+const ENV_SUPABASE_URL = import.meta?.env?.VITE_SUPABASE_URL || "https://zvpufbkttgnzzzfxhiyc.supabase.co";
+const ENV_SUPABASE_ANON_KEY = import.meta?.env?.VITE_SUPABASE_ANON_KEY || "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inp2cHVmYmt0dGduenp6ZnhoaXljIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY2MDcyMTAsImV4cCI6MjExMjE4MzIxMH0.ObYTFtzeI-929wOCQn-_QiyALeD813MlWesohetxNno";
+const BUCKET_NAME = import.meta?.env?.VITE_BUCKET_NAME || "PlantImages";
+
+const {createClient}=window.supabase;
+const supabase=createClient(ENV_SUPABASE_URL,ENV_SUPABASE_ANON_KEY);
+
+let currentUser=null;
+let categories=[];
+let varieties=[];
+let logs=[];
+let todos=[];
+
+// --------Auth
+async function doSignUp(){
+  const email=document.getElementById("authEmail").value.trim();
+  const pwd=document.getElementById("authPwd").value;
+  const {error}=await supabase.auth.signUp({email,password:pwd});
+  if(error)alert(error.message);else alert("注册成功，请去邮箱确认（如开启邮箱校验）");
+}
+async function doSignIn(){
+  const email=document.getElementById("authEmail").value.trim();
+  const pwd=document.getElementById("authPwd").value;
+  const {data,error}=await supabase.auth.signInWithPassword({email,password:pwd});
+  if(error)return alert(error.message);
+  currentUser=data.user;
+  renderAuth();await loadAll();renderMain();
+}
+async function doSignOut(){
+  await supabase.auth.signOut();
+  currentUser=null;renderAuth();renderMain();
+}
+function renderAuth(){
+  const area=document.getElementById("userArea");
+  if(!currentUser){
+    area.innerHTML="";
+    document.getElementById("authView").classList.remove("hidden");
+    document.getElementById("mainView").classList.add("hidden");
+  }else{
+    document.getElementById("authView").classList.add("hidden");
+    document.getElementById("mainView").classList.remove("hidden");
+    area.innerHTML=`<div>${currentUser.email} <button class="btn btn‑danger" onclick="doSignOut()">退出</button></div>`;
+  }
+}
+
+// --------数据拉取
+async function loadAll(){
+  const {data:cat}=await supabase.from("plant_categories").select("*").order("created_at");
+  const {data:varr}=await supabase.from("plant_varieties").select("*").order("created_at");
+  const {data:logd}=await supabase.from("plant_logs").select("*").order("created_at",{asc:false});
+  const {data:tod}=await supabase.from("plant_todos").select("*").order("todo_date");
+  categories=cat||[];varieties=varr||[];logs=logd||[];todos=tod||[];
+}
+
+// ----Tab视图切换
+document.querySelectorAll(".tabbar button[data‑view]").forEach(b=>{
+  b.onclick=()=>{
+    document.querySelectorAll(".tabbar button").forEach(x=>x.classList.remove("active"));
+    b.classList.add("active");
+    const v=b.dataset.view;
+    document.querySelectorAll(".view").forEach(el=>el.classList.add("hidden"));
+    document.getElementById("v‑"+v).classList.remove("hidden");
+    if(v==="today")renderToday();
+    if(v==="schedule")renderSchedule();
+    if(v==="plants")renderPlants();
+  }
+})
+
+// --------今日视图
+function renderToday(){
+  const container=document.getElementById("todayList");
+  const today=new Date().toISOString().split("T")[0];
+  const todayTodos=todos.filter(t=>t.todo_date===today);
+  container.innerHTML="";
+  varieties.forEach(v=>{
+    const cat=categories.find(c=>c.id===v.category_id);
+    const td=todayTodos.find(x=>x.variety_id===v.id);
+    const div=document.createElement("div");div.className="card";
+    div.innerHTML=`
+      <div><strong>${cat?.name||"‑"} / ${v.name}</strong> <small>${v.status||""}</small></div>
+      ${td?`<div>待办：${td.content} ${td.done?"✅已完成":"🔲未完成"}</div>`:"<div>今日：无待办，可以点记一笔做记录</div>"}
+      <div class="flexrow" style="margin‑top:6px">
+        <button class="btn btn‑ghost" onclick="openLogModal('${v.id}')">📝记一笔</button>
+        ${td?`<button class="btn" onclick="toggleTodo('${td.id}',${!td.done})">${td.done?"标记未完成":"标记完成"}</button>`:""}
+      </div>
+    `;
+    container.appendChild(div);
+  })
+}
+
+// --------日程视图
+function renderSchedule(){
+  const container=document.getElementById("todoList");
+  container.innerHTML="";
+  todos.forEach(t=>{
+    const v=varieties.find(x=>x.id===t.variety_id);
+    const cat=categories.find(c=>c.id===v?.category_id);
+    const div=document.createElement("div");div.className="card";
+    div.innerHTML=`
+      <div>${t.todo_date}｜${cat?.name}/${v?.name||"‑"}</div>
+      <div>${t.content} ${t.done?"✅":"🔲"}</div>
+      <div class="flexrow">
+        <button class="btn btn‑ghost" onclick="toggleTodo('${t.id}',${!t.done})">切换状态</button>
+        <button class="btn btn‑danger" onclick="delTodo('${t.id}')">删除</button>
+      </div>
+    `;
+    container.appendChild(div);
+  })
+}
+
+async function toggleTodo(todoId,done){
+  await supabase.from("plant_todos").update({done}).eq("id",todoId);
+  await loadAll();renderSchedule();renderToday();
+}
+async function delTodo(todoId){
+  if(!confirm("确定删除待办？"))return;
+  await supabase.from("plant_todos").delete().eq("id",todoId);
+  await loadAll();renderSchedule();renderToday();
+}
+
+// --------植物档案视图
+function renderPlants(){
+  const container=document.getElementById("catList");
+  container.innerHTML="";
+  categories.forEach(cat=>{
+    const catVars=varieties.filter(v=>v.category_id===cat.id);
+    const div=document.createElement("div");div.className="card";
+    div.innerHTML=`
+      <div class="flexrow"><h4>${cat.name}</h4>
+        <button class="btn btn‑ghost" onclick="renameCatModal('${cat.id}','${cat.name}')">重命名大类</button>
+        <button class="btn btn‑ghost" onclick="openVarModal('${cat.id}')">➕新增品种</button>
+        <button class="btn btn‑danger" onclick="delCat('${cat.id}')">删除大类</button>
+      </div>
+      <small>备注：${cat.note||"无"}</small>
+      <div style="margin‑left:10px;margin‑top:8px">
+        ${catVars.map(v=>`
+          <div class="card">
+            <div class="flexrow"><strong>${v.name}</strong>
+              <button class="btn btn‑ghost" onclick="renameVarModal('${v.id}','${v.name}')">重命名品种</button>
+              <button class="btn btn‑ghost" onclick="openVarEditModal('${JSON.stringify(v).replace(/"/g,'&quot;')}')">编辑状态/备注</button>
+              <button class="btn btn‑ghost" onclick="openLogModal('${v.id}')">写日志/上传图片</button>
+              <button class="btn btn‑danger" onclick="delVar('${v.id}')">删除品种</button>
+            </div>
+            <div>状态：${v.status||"‑"}｜备注：${v.memo||"‑"}</div>
+            <div>${renderVarLogs(v.id)}</div>
+          </div>
+        `).join("")}
+      </div>
+    `;
+    container.appendChild(div);
+  })
+}
+function renderVarLogs(varId){
+  const vlogs=logs.filter(l=>l.variety_id===varId);
+  if(vlogs.length===0)return "<small>暂无日志</small>";
+  return vlogs.slice(0,5).map(l=>`
+    <div class="log‑item">
+      <div>${new Date(l.log_date).toLocaleString()}[${l.log_type||"笔记"}]</div>
+      <div>${l.content||""}</div>
+      ${l.image_url?`<img src="${l.image_url}" class="imgthumb"/>`:""}
+    </div>
+  `).join("");
+}
+
+// ----Modal工具
+const modalWrap=document.getElementById("modalWrap");
+const modalBody=document.getElementById("modalBody");
+function openModal(html){modalBody.innerHTML=html;modalWrap.style.display="flex";}
+function closeModal(){modalWrap.style.display="none";modalBody.innerHTML=""}
+
+// 大类
+function openCatModal(){
+  openModal(`
+    <h3>新增植物大类</h3>
+    <input id="catName" placeholder="大类名称，如三角梅"/>
+    <textarea id="catNote" placeholder="备注"></textarea>
+    <button class="btn" onclick="createCat()">保存</button>
+  `)
+}
+async function createCat(){
+  const name=document.getElementById("catName").value.trim();
+  const note=document.getElementById("catNote").value.trim();
+  if(!name)return alert("名称必填");
+  await supabase.from("plant_categories").insert({name,note});
+  closeModal();await loadAll();renderPlants();
+}
+function renameCatModal(id,oldName){
+  openModal(`
+    <h3>重命名大类</h3>
+    <input id="newCatName" value="${oldName}"/>
+    <button class="btn" onclick="renameCat('${id}')">保存</button>
+  `)
+}
+async function renameCat(catId){
+  const name=document.getElementById("newCatName").value.trim();
+  if(!name)return;
+  await supabase.from("plant_categories").update({name}).eq("id",catId);
+  closeModal();await loadAll();renderPlants();
+}
+async function delCat(catId){
+  if(!confirm("删除大类，下属品种、日志全部删除，确认？"))return;
+  await supabase.from("plant_categories").delete().eq("id",catId);
+  closeModal();await loadAll();renderPlants();renderToday();renderSchedule();
+}
+
+//品种
+function openVarModal(catId){
+  openModal(`
+    <h3>新增品种</h3>
+    <input id="varName" placeholder="品种名，如变色龙"/>
+    <input id="varStatus" placeholder="状态"/>
+    <textarea id="varMemo" placeholder="备注"></textarea>
+    <button class="btn" onclick="createVar('${catId}')">保存</button>
+  `)
+}
+async function createVar(catId){
+  const name=document.getElementById("varName").value.trim();
+  const status=document.getElementById("varStatus").value.trim();
+  const memo=document.getElementById("varMemo").value.trim();
+  if(!name)return alert("名称必填");
+  await supabase.from("plant_varieties").insert({category_id:catId,name,status,memo});
+  closeModal();await loadAll();renderPlants();renderToday();
+}
+function renameVarModal(varId,oldName){
+  openModal(`
+    <h3>重命名品种</h3>
+    <input id="newVarName" value="${oldName}"/>
+    <button class="btn" onclick="renameVar('${varId}')">保存</button>
+  `)
+}
+async function renameVar(varId){
+  const name=document.getElementById("newVarName").value.trim();
+  if(!name)return;
+  await supabase.from("plant_varieties").update({name}).eq("id",varId);
+  closeModal();await loadAll();renderPlants();renderToday();
+}
+function openVarEditModal(vJsonStr){
+  const v=JSON.parse(vJsonStr.replace(/&quot;/g,'"'));
+  openModal(`
+    <h3>编辑品种信息</h3>
+    <input id="edStatus" value="${(v.status||"")}"/>
+    <textarea id="edMemo">${(v.memo||"")}</textarea>
+    <button class="btn" onclick="saveVarEdit('${v.id}')">保存</button>
+  `)
+}
+async function saveVarEdit(varId){
+  const status=document.getElementById("edStatus").value.trim();
+  const memo=document.getElementById("edMemo").value.trim();
+  await supabase.from("plant_varieties").update({status,memo}).eq("id",varId);
+  closeModal();await loadAll();renderPlants();renderToday();
+}
+async function delVar(varId){
+  if(!confirm("删除该品种，连带日志待办一并删除，确认？"))return;
+  await supabase.from("plant_varieties").delete().eq("id",varId);
+  closeModal();await loadAll();renderPlants();renderToday();renderSchedule();
+}
+
+//日志+图片上传
+function openLogModal(varId){
+  openModal(`
+    <h3>写养护日志</h3>
+    <input id="logType" placeholder="类型：浇水/施肥/修剪/观察"/>
+    <textarea id="logContent" placeholder="记录内容"></textarea>
+    <input type="file" id="logImgFile" accept="image/*"/>
+    <button class="btn" onclick="submitLog('${varId}')">保存日志（图片上传较慢请等待）</button>
+  `)
+}
+async function submitLog(varId){
+  const logType=document.getElementById("logType").value.trim();
+  const content=document.getElementById("logContent").value.trim();
+  const file=document.getElementById("logImgFile").files[0];
+  let image_url=null;
+  if(file){
+    const ext=file.name.split(".").pop();
+    const fname=`${varId}/${Date.now()}.${ext}`;
+    const {error:upErr}=await supabase.storage.from(BUCKET_NAME).upload(fname,file,{cacheControl:"3600"});
+    if(upErr)return alert("图片上传失败："+upErr.message);
+    const {data:{publicUrl}}=supabase.storage.from(BUCKET_NAME).getPublicUrl(fname);
+    image_url=publicUrl;
+  }
+  await supabase.from("plant_logs").insert({variety_id:varId,log_type:logType,content,image_url});
+  closeModal();await loadAll();renderPlants();renderToday();
+}
+
+//备份导出导入
+function exportJson(){
+  const payload={categories,varieties,logs,todos,exportAt:new Date().toISOString()};
+  const blob=new Blob([JSON.stringify(payload,null,2)],{type:"application/json"});
+  const a=document.createElement("a");
+  a.href=URL.createObjectURL(blob);
+  a.download=`plant‑backup‑${new Date().toISOString().slice(0,10)}.json`;
+  a.click();
+}
+async function importJson(file){
+  const text=await file.text();
+  const obj=JSON.parse(text);
+  if(!obj||!obj.categories)return alert("备份文件格式不对");
+  if(!confirm("导入会追加数据，确定？"))return;
+  //简单追加逻辑，实际可按需改为覆盖
+  alert("导入完成提示：当前版本只做导出；如需批量导入历史计划，需要扩展逻辑");
+}
+
+// --------初始化
+async function bootstrap(){
+  const {data:{session}}=await supabase.auth.getSession();
+  if(session?.user){
+    currentUser=session.user;
+    await loadAll();
+  }
+  renderAuth();
+  if(currentUser)renderMain();
+}
+function renderMain(){
+  document.querySelector('.tabbar button[data‑view="today"]').click();
+}
+bootstrap();
+</script>
+</body>
+</html>
