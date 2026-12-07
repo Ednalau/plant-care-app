@@ -61,7 +61,6 @@ small,.muted{color:var(--muted);font-size:12px}
 </header>
 
 <main>
-  <!-- 登录 -->
   <section id="v-login" class="view on">
     <div class="card">
       <h3 style="margin-top:0">登录 / 注册</h3>
@@ -75,13 +74,11 @@ small,.muted{color:var(--muted);font-size:12px}
     </div>
   </section>
 
-  <!-- 今天 -->
   <section id="v-today" class="view">
     <div class="card" id="todayHead"></div>
     <div id="todayList"></div>
   </section>
 
-  <!-- 日程 -->
   <section id="v-plan" class="view">
     <div class="card">
       <div class="row" style="justify-content:space-between">
@@ -93,7 +90,6 @@ small,.muted{color:var(--muted);font-size:12px}
     <div id="planList"></div>
   </section>
 
-  <!-- 档案 -->
   <section id="v-plants" class="view">
     <div class="card"><div class="row" style="justify-content:space-between">
       <strong>植物档案</strong>
@@ -102,15 +98,18 @@ small,.muted{color:var(--muted);font-size:12px}
     <div id="catList"></div>
   </section>
 
-  <!-- 手册 -->
   <section id="v-book" class="view">
     <div class="card">
-      <strong>备份与设置</strong>
-      <div class="row" style="margin-top:8px">
+      <strong>备份与恢复</strong>
+      <p class="muted">导出＝把云端数据存成 JSON 文件；恢复＝用 JSON 文件写回云端。</p>
+      <div class="row">
         <button class="act" onclick="exportAll()">导出全量备份</button>
+        <button class="ghost" onclick="document.getElementById('impFile').click()">从备份恢复</button>
+      </div>
+      <input type="file" id="impFile" accept=".json,application/json" style="display:none" onchange="pickFile(this)">
+      <div class="row" style="margin-top:10px">
         <button class="ghost" onclick="signOut()">退出登录</button>
       </div>
-      <p class="muted" style="margin-bottom:0">图片存在 Supabase 的 PlantImages 存储桶；每周打开一次页面，避免免费项目休眠。</p>
     </div>
     <div class="card">
       <strong>连接状态</strong>
@@ -121,7 +120,6 @@ small,.muted{color:var(--muted);font-size:12px}
 
 <button class="fab" onclick="openLog()">＋</button>
 
-<!-- 记一笔 -->
 <div class="modal" id="mLog">
   <div class="box">
     <h3 style="margin-top:0">记一笔</h3>
@@ -143,7 +141,6 @@ small,.muted{color:var(--muted);font-size:12px}
   </div>
 </div>
 
-<!-- 待办 -->
 <div class="modal" id="mTodo">
   <div class="box">
     <h3 style="margin-top:0">新增待办</h3>
@@ -160,26 +157,47 @@ small,.muted{color:var(--muted);font-size:12px}
   </div>
 </div>
 
+<div class="modal" id="mImp">
+  <div class="box">
+    <h3 style="margin-top:0">恢复备份</h3>
+    <div id="impInfo" class="muted" style="margin-bottom:10px"></div>
+    <label class="muted">恢复方式</label>
+    <label style="display:block;margin:6px 0"><input type="radio" name="impMode" value="merge" checked style="width:auto"> 合并：只补当前没有的记录，已有数据保留</label>
+    <label style="display:block;margin:6px 0"><input type="radio" name="impMode" value="replace" style="width:auto"> 覆盖：先清空当前账号全部数据，再按备份重建</label>
+    <p class="muted" id="impWarn" style="margin:8px 0 0"></p>
+    <div class="row" style="margin-top:12px">
+      <button class="act" id="impGo" onclick="doImport()">开始恢复</button>
+      <button class="ghost" onclick="closeM('mImp')">取消</button>
+    </div>
+  </div>
+</div>
+
 <div class="toast" id="toast"></div>
 
 <script src="https://fastly.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script>
-/* ================= 配置（已写死，任何静态托管都能跑） ================= */
+/* ================= 配置 ================= */
 var SUPABASE_URL = "https://zvpufbkttgnzzzfxhiyc.supabase.co";
 var SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Inp2cHVmYmt0dGduenp6ZnhoaXljIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY2MDcyMTAsImV4cCI6MjExMjE4MzIxMH0.ObYTFtzeI-929wOCQn-_QiyALeD813MlWesohetxNno";
 var BUCKET = "PlantImages";
 
-/* ================= 基础 ================= */
 var sb = null, user = null;
 var cats = [], vars = [], logs = [], todos = [];
 var currentTab = "today";
+var pendingBackup = null;
 
 function $(id){ return document.getElementById(id); }
-function toast(msg){ var t=$("toast"); t.textContent=msg; t.classList.add("on"); clearTimeout(t._t); t._t=setTimeout(function(){t.classList.remove("on")},2200); }
+function toast(msg){ var t=$("toast"); t.textContent=msg; t.classList.add("on"); clearTimeout(t._t); t._t=setTimeout(function(){t.classList.remove("on")},2400); }
 function esc(s){ return String(s==null?"":s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;"); }
 function todayStr(){ var d=new Date(); return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0"); }
-function fmtDay(s){ if(!s) return ""; var p=s.split("-"); return (+p[1])+"月"+(+p[2])+"日"; }
+function fmtDay(s){ if(!s) return ""; var p=String(s).slice(0,10).split("-"); return (+p[1])+"月"+(+p[2])+"日"; }
 function closeM(id){ $(id).classList.remove("on"); }
+function uuid(){
+  if(window.crypto && crypto.randomUUID) return crypto.randomUUID();
+  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g,function(c){
+    var r=Math.random()*16|0, v=c==="x"?r:(r&0x3|0x8); return v.toString(16);
+  });
+}
 
 /* ================= 启动 ================= */
 window.addEventListener("DOMContentLoaded", function(){
@@ -204,14 +222,12 @@ function showLogin(){
   $("v-login").classList.add("on");
   $("userBox").innerHTML = "";
 }
-
 function enterApp(){
   $("userBox").innerHTML = '<span class="muted">'+esc(user.email||"")+'</span>';
   $("v-login").classList.remove("on");
   switchTab("today");
   loadAll();
 }
-
 function doSignup(){
   var e=$("email").value.trim(), p=$("pwd").value;
   if(!e||p.length<6){ $("authMsg").textContent="邮箱要填，密码至少 6 位"; return; }
@@ -223,7 +239,6 @@ function doSignup(){
     if(r && r.error) $("authMsg").textContent = "登录失败："+r.error.message;
   });
 }
-
 function doLogin(){
   var e=$("email").value.trim(), p=$("pwd").value;
   if(!e||!p){ $("authMsg").textContent="邮箱和密码都要填"; return; }
@@ -232,7 +247,6 @@ function doLogin(){
     user = r.data.user; enterApp();
   });
 }
-
 function signOut(){
   sb.auth.signOut().then(function(){ user=null; showLogin(); toast("已退出"); });
 }
@@ -252,19 +266,17 @@ function loadAll(){
     renderAll();
   });
 }
-
 function renderAll(){
   if(currentTab==="today") renderToday();
   if(currentTab==="plan") renderPlan();
   if(currentTab==="plants") renderPlants();
 }
-
 function varLabel(v){
   var c = cats.find(function(x){return x.id===v.category_id;});
   return (c?c.name:"未分类") + " · " + v.name;
 }
-function fillVarSelect(sel, allowEmpty){
-  var html = allowEmpty ? '<option value="">（先选植物）</option>' : "";
+function fillVarSelect(sel){
+  var html = "";
   cats.forEach(function(c){
     vars.filter(function(v){return v.category_id===c.id;}).forEach(function(v){
       html += '<option value="'+v.id+'">'+esc(c.name+" · "+v.name)+'</option>';
@@ -279,7 +291,6 @@ function renderToday(){
   var todayTodos = todos.filter(function(t){return t.todo_date===td;});
   var doneN = todayTodos.filter(function(t){return t.done;}).length;
   $("todayHead").innerHTML = '<strong>'+fmtDay(td)+'</strong>　<span class="muted">今日待办 '+doneN+' / '+todayTodos.length+'　植物 '+vars.length+' 种</span>';
-
   if(!vars.length){
     $("todayList").innerHTML = '<div class="card">还没有植物。去「档案」新增大类，再给大类添加品种。</div>';
     return;
@@ -319,7 +330,6 @@ function renderPlan(){
   });
   $("planList").innerHTML = html;
 }
-
 function toggleTodo(id, done){
   sb.from("plant_todos").update({done:done}).eq("id",id).then(function(r){
     if(r.error) return toast("更新失败："+r.error.message);
@@ -360,7 +370,7 @@ function renderPlants(){
       if(v.status) html += '<div class="muted">状态：'+esc(v.status)+'</div>';
       if(v.memo) html += '<div class="muted">备注：'+esc(v.memo)+'</div>';
       vl.forEach(function(l){
-        html += '<div class="log"><span class="tag">'+fmtDay((l.log_date||"").slice(0,10))+'</span>'
+        html += '<div class="log"><span class="tag">'+fmtDay(l.log_date)+'</span>'
           + '<span class="tag">'+esc(l.log_type||"记录")+'</span>'+esc(l.content||"")
           + (l.image_url?'<br><img class="thumb" src="'+l.image_url+'" alt="照片">':"")+'</div>';
       });
@@ -370,7 +380,6 @@ function renderPlants(){
   });
   $("catList").innerHTML = html;
 }
-
 function addCat(){
   var n = prompt("新增大类名称，比如：三角梅");
   if(!n) return;
@@ -432,7 +441,7 @@ function delVar(id){
 /* ================= 记一笔 ================= */
 function openLog(varietyId){
   if(!vars.length){ toast("先到「档案」添加植物"); return; }
-  fillVarSelect($("logVar"), false);
+  fillVarSelect($("logVar"));
   if(varietyId) $("logVar").value = varietyId;
   $("logText").value = ""; $("logImg").value = "";
   $("mLog").classList.add("on");
@@ -465,7 +474,7 @@ function saveLog(){
 /* ================= 待办 ================= */
 function openTodo(){
   if(!vars.length){ toast("先到「档案」添加植物"); return; }
-  fillVarSelect($("todoVar"), false);
+  fillVarSelect($("todoVar"));
   $("todoDate").value = todayStr();
   $("todoText").value = "";
   $("mTodo").classList.add("on");
@@ -479,17 +488,136 @@ function saveTodo(){
   });
 }
 
-/* ================= 备份 & 切换 ================= */
+/* ================= 备份：导出 ================= */
 function exportAll(){
-  var data = {exportAt:new Date().toISOString(), categories:cats, varieties:vars, logs:logs, todos:todos};
-  var blob = new Blob([JSON.stringify(data,null,2)],{type:"application/json"});
+  if(!user){ toast("先登录"); return; }
+  var data = {
+    app:"plant-care", version:2, exportAt:new Date().toISOString(),
+    categories:cats, varieties:vars, logs:logs, todos:todos
+  };
+  var blob = new Blob([JSON.stringify(data,null,2)],{type:"application/json;charset=utf-8"});
   var a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
   a.download = "植物养护备份-"+todayStr()+".json";
   a.click();
-  toast("已导出");
+  setTimeout(function(){ URL.revokeObjectURL(a.href); }, 2000);
+  toast("已导出 "+cats.length+" 个大类 / "+vars.length+" 个品种 / "+logs.length+" 条日志");
 }
 
+/* ================= 备份：导入（单个文件选择 + 两种模式） ================= */
+function pickFile(input){
+  var f = input.files && input.files[0];
+  input.value = "";
+  if(!f) return;
+  var reader = new FileReader();
+  reader.onload = function(){
+    var obj;
+    try{ obj = JSON.parse(reader.result); }
+    catch(e){ toast("不是有效的 JSON 文件"); return; }
+    if(!obj || !Array.isArray(obj.categories)){ toast("文件里没有植物数据"); return; }
+    pendingBackup = {
+      categories: obj.categories||[],
+      varieties: obj.varieties||[],
+      logs: obj.logs||[],
+      todos: obj.todos||[],
+      exportAt: obj.exportAt||"未知时间"
+    };
+    $("impInfo").innerHTML = "备份时间："+esc(String(pendingBackup.exportAt).slice(0,19).replace("T"," "))
+      + "<br>包含："+pendingBackup.categories.length+" 个大类 / "+pendingBackup.varieties.length
+      + " 个品种 / "+pendingBackup.logs.length+" 条日志 / "+pendingBackup.todos.length+" 条待办";
+    $("impWarn").textContent = "";
+    document.querySelector('input[name="impMode"][value="merge"]').checked = true;
+    document.querySelectorAll('input[name="impMode"]').forEach(function(r){
+      r.onchange = function(){
+        $("impWarn").textContent = r.value==="replace"
+          ? "覆盖会先删除当前账号的全部植物数据，删除后无法撤销。"
+          : "";
+      };
+    });
+    $("mImp").classList.add("on");
+  };
+  reader.readAsText(f, "utf-8");
+}
+
+function doImport(){
+  if(!pendingBackup || !user){ toast("没有可恢复的数据"); return; }
+  var mode = document.querySelector('input[name="impMode"]:checked').value;
+  var btn = $("impGo");
+  btn.disabled = true; btn.textContent = "恢复中…";
+
+  var workCats = pendingBackup.categories;
+  var workVars = pendingBackup.varieties;
+  var workLogs = pendingBackup.logs;
+  var workTodos = pendingBackup.todos;
+
+  // 合并模式：跳过库里已存在的记录（按原 id 判断）
+  if(mode === "merge"){
+    var catIds = {}; cats.forEach(function(c){ catIds[c.id]=1; });
+    var varIds = {}; vars.forEach(function(v){ varIds[v.id]=1; });
+    var logIds = {}; logs.forEach(function(l){ logIds[l.id]=1; });
+    var todoIds = {}; todos.forEach(function(t){ todoIds[t.id]=1; });
+    workCats = workCats.filter(function(c){ return !catIds[c.id]; });
+    workVars = workVars.filter(function(v){ return !varIds[v.id]; });
+    workLogs = workLogs.filter(function(l){ return !logIds[l.id]; });
+    workTodos = workTodos.filter(function(t){ return !todoIds[t.id]; });
+    if(!workCats.length && !workVars.length && !workLogs.length && !workTodos.length){
+      btn.disabled = false; btn.textContent = "开始恢复";
+      toast("备份里的记录已全部存在，没有需要补的");
+      return;
+    }
+  }
+
+  // 统一去掉 user_id / created_at，让数据库用自己的默认值（RLS 也依赖 auth.uid()）
+  function clean(rows, fields){
+    return rows.map(function(r){
+      var o = {};
+      fields.forEach(function(f){ if(r[f]!==undefined) o[f]=r[f]; });
+      return o;
+    });
+  }
+
+  var start = mode === "replace" ? Promise.resolve() : Promise.resolve();
+
+  if(mode === "replace"){
+    // 先清空当前账号数据：日志/待办 → 品种 → 大类（避免外键约束报错）
+    start = sb.from("plant_logs").delete().eq("user_id", user.id)
+      .then(function(r){ if(r.error) throw new Error("清空日志失败："+r.error.message); })
+      .then(function(){ return sb.from("plant_todos").delete().eq("user_id", user.id); })
+      .then(function(r){ if(r.error) throw new Error("清空待办失败："+r.error.message); })
+      .then(function(){ return sb.from("plant_varieties").delete().eq("user_id", user.id); })
+      .then(function(r){ if(r.error) throw new Error("清空品种失败："+r.error.message); })
+      .then(function(){ return sb.from("plant_categories").delete().eq("user_id", user.id); })
+      .then(function(r){ if(r.error) throw new Error("清空大类失败："+r.error.message); });
+  }
+
+  var catRows = clean(workCats, ["id","name","note"]);
+  var varRows = clean(workVars, ["id","category_id","name","status","memo"]);
+  var logRows = clean(workLogs, ["id","variety_id","log_type","content","image_url","log_date"]);
+  var todoRows = clean(workTodos, ["id","variety_id","todo_date","content","done"]);
+
+  start
+    .then(function(){ return catRows.length ? sb.from("plant_categories").insert(catRows) : {error:null}; })
+    .then(function(r){ if(r.error) throw new Error("写入大类失败："+r.error.message); })
+    .then(function(){ return varRows.length ? sb.from("plant_varieties").insert(varRows) : {error:null}; })
+    .then(function(r){ if(r.error) throw new Error("写入品种失败："+r.error.message); })
+    .then(function(){ return logRows.length ? sb.from("plant_logs").insert(logRows) : {error:null}; })
+    .then(function(r){ if(r.error) throw new Error("写入日志失败："+r.error.message); })
+    .then(function(){ return todoRows.length ? sb.from("plant_todos").insert(todoRows) : {error:null}; })
+    .then(function(r){ if(r.error) throw new Error("写入待办失败："+r.error.message); })
+    .then(function(){
+      btn.disabled = false; btn.textContent = "开始恢复";
+      closeM("mImp"); pendingBackup = null;
+      return loadAll().then(function(){
+        toast("恢复完成：大类 "+catRows.length+" / 品种 "+varRows.length+" / 日志 "+logRows.length);
+      });
+    })
+    .catch(function(err){
+      btn.disabled = false; btn.textContent = "开始恢复";
+      toast(String(err.message||err).slice(0,60));
+    });
+}
+
+/* ================= 切换 ================= */
 function switchTab(t){
   currentTab = t;
   document.querySelectorAll("#tabs button").forEach(function(b){
@@ -509,3 +637,4 @@ document.querySelectorAll("#tabs button").forEach(function(b){
 </script>
 </body>
 </html>
+<!-- （注：内容由AI生成） -->
